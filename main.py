@@ -60,9 +60,7 @@ async def save_one(entity, msg_id, status):
     # protected: download on the server, then re-upload
     for m in msgs:
         if m.media:
-            await status.edit(f"⬇️ بنزّل رسالة {m.id} (على السيرفر)...")
             path = await user.download_media(m, file=DL_DIR + "/")
-            await status.edit(f"⬆️ برفع رسالة {m.id}...")
             doc = getattr(m, "document", None)
             try:
                 await user.send_file(TARGET, path, caption=m.message or "",
@@ -89,25 +87,38 @@ def parse_jobs(text):
 
 async def run_jobs(event, jobs):
     status = await event.reply(f"⏳ هبدأ في {len(jobs)} رسالة...")
-    done = fail = saved = 0
-    seen_albums = set()
-    for entity, mid in jobs:
-        try:
-            n = await save_one(entity, mid, status)
-            saved += n
-            fail += (n == 0)
-        except FloodWaitError as e:
-            await status.edit(f"⏸ تليجرام طالب أستنى {e.seconds} ثانية...")
-            await asyncio.sleep(e.seconds + 2)
-            try: saved += await save_one(entity, mid, status)
-            except Exception: fail += 1
-        except Exception as e:
-            logging.exception(e); fail += 1
-        done += 1
-        if done % 5 == 0 or done == len(jobs):
-            await status.edit(f"📥 {done}/{len(jobs)} — اتحفظ {saved} | فشل {fail}")
-        await asyncio.sleep(1.5)  # avoid flood limits
-    await status.edit(f"✅ خلصت: اتحفظ {saved} رسالة هنا | فشل {fail}")
+    st = {"done": 0, "saved": 0, "fail": 0}
+    sem = asyncio.Semaphore(4)  # 4 files at the same time
+
+    async def one(entity, mid):
+        async with sem:
+            for _ in range(2):
+                try:
+                    n = await save_one(entity, mid, status)
+                    st["saved"] += n; st["fail"] += (n == 0)
+                    break
+                except FloodWaitError as e:
+                    await asyncio.sleep(e.seconds + 1)
+                except Exception as e:
+                    logging.exception(e); st["fail"] += 1
+                    break
+            else:
+                st["fail"] += 1
+            st["done"] += 1
+
+    async def progress():
+        last = -1
+        while st["done"] < len(jobs):
+            await asyncio.sleep(5)
+            if st["done"] != last:
+                last = st["done"]
+                try: await status.edit(f"📥 {st['done']}/{len(jobs)} — اتحفظ {st['saved']} | فشل {st['fail']}")
+                except Exception: pass
+
+    p = asyncio.create_task(progress())
+    await asyncio.gather(*(one(e, m) for e, m in jobs))
+    p.cancel()
+    await status.edit(f"✅ خلصت: اتحفظ {st['saved']} | فشل {st['fail']}")
 
 
 # ---------------- bot ----------------
