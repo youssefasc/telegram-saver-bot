@@ -85,40 +85,80 @@ def parse_jobs(text):
     return jobs
 
 
+def bar(done, total, w=12):
+    f = int(w * done / total) if total else w
+    return "▰" * f + "▱" * (w - f)
+
+
+def fmt_time(sec):
+    sec = int(sec)
+    return f"{sec // 60}د {sec % 60}ث" if sec >= 60 else f"{sec}ث"
+
+
 async def run_jobs(event, jobs):
-    status = await event.reply(f"⏳ هبدأ في {len(jobs)} رسالة...")
-    st = {"done": 0, "saved": 0, "fail": 0}
-    sem = asyncio.Semaphore(4)  # 4 files at the same time
+    import time
+    t0 = time.time()
+    total = len(jobs)
+    status = await event.reply(f"⏳ استلمت {total} رابط... ببدأ")
+    st = {"done": 0, "saved": 0}
+    failed = []                      # (link, reason)
+    sem = asyncio.Semaphore(4)       # 4 files at the same time
+
+    def link_of(entity, mid):
+        return (f"t.me/c/{str(entity)[4:]}/{mid}" if isinstance(entity, int)
+                else f"t.me/{entity}/{mid}")
 
     async def one(entity, mid):
         async with sem:
+            reason = "فشل بعد محاولتين"
             for _ in range(2):
                 try:
                     n = await save_one(entity, mid, status)
-                    st["saved"] += n; st["fail"] += (n == 0)
+                    if n:
+                        st["saved"] += n; reason = None
+                    else:
+                        reason = "الرسالة مش موجودة أو حسابك مش عضو"
                     break
                 except FloodWaitError as e:
                     await asyncio.sleep(e.seconds + 1)
                 except Exception as e:
-                    logging.exception(e); st["fail"] += 1
+                    logging.exception(e); reason = str(e)[:80]
                     break
-            else:
-                st["fail"] += 1
+            if reason:
+                failed.append((link_of(entity, mid), reason))
             st["done"] += 1
+
+    def render(final=False):
+        el = time.time() - t0
+        head = "✅ خلصت" if final else "📥 جاري الحفظ"
+        lines = [f"{head}",
+                 f"{bar(st['done'], total)}  {st['done']}/{total}",
+                 "",
+                 f"✔️ اتحفظ: {st['saved']}",
+                 f"❌ فشل: {len(failed)}",
+                 f"⏱ الوقت: {fmt_time(el)}"]
+        if not final and st["done"]:
+            left = el / st["done"] * (total - st["done"])
+            lines.append(f"⌛ المتبقي تقريباً: {fmt_time(left)}")
+        if final and failed:
+            lines += ["", "الروابط اللي فشلت:"]
+            lines += [f"• {l}\n   ↳ {r}" for l, r in failed[:20]]
+            if len(failed) > 20: lines.append(f"... و{len(failed) - 20} كمان")
+        return "\n".join(lines)
 
     async def progress():
         last = -1
-        while st["done"] < len(jobs):
-            await asyncio.sleep(5)
+        while st["done"] < total:
+            await asyncio.sleep(4)
             if st["done"] != last:
                 last = st["done"]
-                try: await status.edit(f"📥 {st['done']}/{len(jobs)} — اتحفظ {st['saved']} | فشل {st['fail']}")
+                try: await status.edit(render())
                 except Exception: pass
 
     p = asyncio.create_task(progress())
     await asyncio.gather(*(one(e, m) for e, m in jobs))
     p.cancel()
-    await status.edit(f"✅ خلصت: اتحفظ {st['saved']} | فشل {st['fail']}")
+    await status.edit(render(final=True))
 
 
 # ---------------- bot ----------------
@@ -142,9 +182,13 @@ async def _handler(event):
 
     if text.startswith("/start"):
         return await event.reply(
-            "📥 ابعت رابط أو كذا رابط (كل واحد في سطر)\n"
-            "\n"
-            "/login تسجيل دخول حسابك\n/logout خروج")
+            "👋 أهلاً! أنا بحفظلك أي ملف أو صورة أو فويس من تليجرام\n\n"
+            "📌 الاستخدام:\n"
+            "ابعت رابط رسالة، أو كذا رابط (كل واحد في سطر)\n"
+            "مثال: t.me/channel/123\n\n"
+            "⚙️ الأوامر:\n"
+            "/login — تسجيل دخول حسابك\n"
+            "/logout — تسجيل خروج")
 
     if text.startswith("/logout"):
         if os.path.exists(SESSION_FILE):
@@ -188,7 +232,7 @@ async def _handler(event):
 
     jobs = parse_jobs(text)
     if not jobs:
-        return await event.reply("ابعت رابط رسالة زي t.me/channel/123")
+        return await event.reply("⚠️ مالقيتش أي رابط في رسالتك\nابعت رابط زي: t.me/channel/123")
     if len(jobs) > 1000:
         return await event.reply("أقصى حاجة 1000 رسالة في المرة")
     asyncio.create_task(run_jobs(event, jobs))
