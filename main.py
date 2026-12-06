@@ -116,6 +116,15 @@ async def run_jobs(event, jobs):
 # ---------------- bot ----------------
 @bot.on(events.NewMessage(func=lambda e: e.is_private))
 async def handler(event):
+    try:
+        await _handler(event)
+    except Exception as e:
+        logging.exception(e)
+        login.clear()
+        await event.reply(f"❌ خطأ: {e}\nابعت /login تاني")
+
+
+async def _handler(event):
     if event.sender_id != OWNER_ID:
         return
     text = (event.raw_text or "").strip()
@@ -146,6 +155,7 @@ async def handler(event):
         r = await login["client"].send_code_request(login["phone"])
         login.update(hash=r.phone_code_hash, step="code")
         return await event.reply(
+            "📨 الكود اتبعت في تطبيق تليجرام نفسه (شات اسمه Telegram) مش SMS\n"
             "ابعت الكود اللي وصلك **بمسافات بين الأرقام** زي: 1 2 3 4 5\n"
             "(لازم المسافات، وإلا تليجرام هيلغي الكود)")
 
