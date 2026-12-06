@@ -155,7 +155,8 @@ async def _handler(event):
         r = await login["client"].send_code_request(login["phone"])
         login.update(hash=r.phone_code_hash, step="code")
         return await event.reply(
-            "📨 الكود اتبعت في تطبيق تليجرام نفسه (شات اسمه Telegram) مش SMS\n"
+            f"📨 طريقة إرسال الكود: {type(r.type).__name__}\n"
+            "دوّر في البحث على شات اسمه Telegram (رقم 42777)\n"
             "ابعت الكود اللي وصلك **بمسافات بين الأرقام** زي: 1 2 3 4 5\n"
             "(لازم المسافات، وإلا تليجرام هيلغي الكود)")
 
