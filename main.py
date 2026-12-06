@@ -17,6 +17,7 @@ DL_DIR = os.path.join(DATA_DIR, "downloads")
 
 bot = TelegramClient(StringSession(), API_ID, API_HASH)
 user = None          # logged-in account client
+TARGET = "me"        # replaced at startup with the bot's own chat
 login = {}           # login state while /login is running
 
 # t.me/user/123 | t.me/c/123/789 | topics t.me/c/123/55/789 | ranges .../100-150
@@ -55,7 +56,7 @@ async def save_one(entity, msg_id, status):
         around = await user.get_messages(entity, ids=list(range(msg_id - 10, msg_id + 11)))
         msgs = [m for m in around if m and m.grouped_id == msg.grouped_id]
     try:
-        await user.forward_messages("me", msgs)
+        await user.forward_messages(TARGET, msgs)
         return len(msgs)
     except ChatForwardsRestrictedError:
         pass
@@ -67,7 +68,7 @@ async def save_one(entity, msg_id, status):
             await status.edit(f"⬆️ برفع رسالة {m.id}...")
             doc = getattr(m, "document", None)
             try:
-                await user.send_file("me", path, caption=m.message or "",
+                await user.send_file(TARGET, path, caption=m.message or "",
                                      voice_note=bool(m.voice), video_note=bool(m.video_note),
                                      attributes=doc.attributes if doc else None,
                                      supports_streaming=bool(m.video))
@@ -75,7 +76,7 @@ async def save_one(entity, msg_id, status):
                 if path and os.path.exists(path):
                     os.remove(path)
         elif m.message:
-            await user.send_message("me", m.message)
+            await user.send_message(TARGET, "📝\n" + m.message)
     return len(msgs)
 
 
@@ -109,7 +110,7 @@ async def run_jobs(event, jobs):
         if done % 5 == 0 or done == len(jobs):
             await status.edit(f"📥 {done}/{len(jobs)} — اتحفظ {saved} | فشل {fail}")
         await asyncio.sleep(1.5)  # avoid flood limits
-    await status.edit(f"✅ خلصت: اتحفظ {saved} رسالة في الـ Saved Messages | فشل {fail}")
+    await status.edit(f"✅ خلصت: اتحفظ {saved} رسالة هنا | فشل {fail}")
 
 
 # ---------------- bot ----------------
@@ -118,6 +119,9 @@ async def handler(event):
     if event.sender_id != OWNER_ID:
         return
     text = (event.raw_text or "").strip()
+    # ignore what the account itself drops here (saved files / forwarded posts)
+    if event.fwd_from or event.message.media or text.startswith("📝"):
+        return
 
     if text.startswith("/start"):
         return await event.reply(
@@ -192,6 +196,8 @@ async def finish_login(event):
 async def main():
     os.makedirs(DL_DIR, exist_ok=True)
     await bot.start(bot_token=BOT_TOKEN)
+    global TARGET
+    TARGET = (await bot.get_me()).username
     s = load_session()
     ok = s and await start_user(s)
     try:
