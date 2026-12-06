@@ -1,4 +1,5 @@
-import os, re, asyncio, logging
+import os, re, asyncio, logging, base64, hashlib, subprocess
+from cryptography.fernet import Fernet
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 from telethon.errors import (ChatForwardsRestrictedError, FloodWaitError,
@@ -9,8 +10,9 @@ API_ID = int(os.environ["API_ID"])
 API_HASH = os.environ["API_HASH"]
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 OWNER_ID = int(os.environ["OWNER_ID"])
-DATA_DIR = os.environ.get("DATA_DIR", "/data")
-SESSION_FILE = os.path.join(DATA_DIR, "session.txt")
+DATA_DIR = os.environ.get("DATA_DIR", "data")
+SESSION_FILE = "session.enc"  # encrypted, committed to the repo
+FERNET = Fernet(base64.urlsafe_b64encode(hashlib.sha256((BOT_TOKEN + API_HASH).encode()).digest()))
 DL_DIR = os.path.join(DATA_DIR, "downloads")
 
 bot = TelegramClient(StringSession(), API_ID, API_HASH)
@@ -26,7 +28,10 @@ def load_session():
     if os.environ.get("SESSION_STRING"):
         return os.environ["SESSION_STRING"]
     if os.path.exists(SESSION_FILE):
-        return open(SESSION_FILE).read().strip()
+        try:
+            return FERNET.decrypt(open(SESSION_FILE, "rb").read()).decode()
+        except Exception:
+            return None
     return None
 
 
@@ -121,7 +126,8 @@ async def handler(event):
             "/login تسجيل دخول حسابك\n/logout خروج")
 
     if text.startswith("/logout"):
-        if os.path.exists(SESSION_FILE): os.remove(SESSION_FILE)
+        if os.path.exists(SESSION_FILE):
+            os.remove(SESSION_FILE); git_push("logout")
         if user: await user.log_out()
         return await event.reply("اتعمل خروج ✅")
 
@@ -165,11 +171,19 @@ async def handler(event):
     asyncio.create_task(run_jobs(event, jobs))
 
 
+def git_push(msg):
+    cmds = [["git", "add", "-A", SESSION_FILE], ["git", "commit", "-m", msg],
+            ["git", "push"]]
+    for c in cmds:
+        r = subprocess.run(c, capture_output=True, text=True)
+        logging.info("%s -> %s %s", c, r.returncode, r.stderr[-300:])
+
+
 async def finish_login(event):
     global user
     c = login.pop("client"); login.clear()
-    os.makedirs(DATA_DIR, exist_ok=True)
-    open(SESSION_FILE, "w").write(c.session.save())
+    open(SESSION_FILE, "wb").write(FERNET.encrypt(c.session.save().encode()))
+    git_push("save session")
     user = c
     me = await c.get_me()
     await event.reply(f"✅ اتسجل دخول باسم {me.first_name} — ابعت الروابط")
