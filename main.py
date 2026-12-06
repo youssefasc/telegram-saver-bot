@@ -22,7 +22,7 @@ login = {}           # login state while /login is running
 
 # t.me/user/123 | t.me/c/123/789 | topics t.me/c/123/55/789 | ranges .../100-150
 LINK_RE = re.compile(
-    r"(?:https?://)?(?:t\.me|telegram\.me)/(?:s/)?(c/)?([\w\d_]+)/(?:\d+/)?(\d+)(?:-(\d+))?")
+    r"(?:https?://)?(?:t\.me|telegram\.me)/(?:s/)?(c/)?([\w\d_]+)/(?:\d+/)?(\d+)")
 
 
 def load_session():
@@ -52,9 +52,6 @@ async def save_one(entity, msg_id, status):
     if not msg:
         return 0
     msgs = [msg]
-    if msg.grouped_id:  # album
-        around = await user.get_messages(entity, ids=list(range(msg_id - 10, msg_id + 11)))
-        msgs = [m for m in around if m and m.grouped_id == msg.grouped_id]
     try:
         await user.forward_messages(TARGET, msgs)
         return len(msgs)
@@ -84,9 +81,9 @@ def parse_jobs(text):
     jobs = []
     for m in LINK_RE.finditer(text):
         entity = int(f"-100{m.group(2)}") if m.group(1) else m.group(2)
-        a = int(m.group(3)); b = int(m.group(4) or a)
-        for i in range(min(a, b), max(a, b) + 1):
-            jobs.append((entity, i))
+        job = (entity, int(m.group(3)))
+        if job not in jobs:
+            jobs.append(job)
     return jobs
 
 
@@ -135,7 +132,7 @@ async def _handler(event):
     if text.startswith("/start"):
         return await event.reply(
             "📥 ابعت رابط أو كذا رابط (كل واحد في سطر)\n"
-            "أو مدى: t.me/channel/100-150\n\n"
+            "\n"
             "/login تسجيل دخول حسابك\n/logout خروج")
 
     if text.startswith("/logout"):
