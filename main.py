@@ -194,7 +194,10 @@ async def main():
     await bot.start(bot_token=BOT_TOKEN)
     s = load_session()
     ok = s and await start_user(s)
-    await bot.send_message(OWNER_ID, "🟢 البوت شغال" + ("" if ok else " — ابعت /login"))
+    try:
+        await bot.send_message(OWNER_ID, "🟢 البوت شغال" + ("" if ok else " — ابعت /login"))
+    except Exception:
+        logging.info("owner hasn't started the bot yet")
     await bot.run_until_disconnected()
 
 asyncio.run(main())
