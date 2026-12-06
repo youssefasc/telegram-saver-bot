@@ -2,7 +2,7 @@ name: bot
 on:
   workflow_dispatch:
   push:
-    paths: ["main.py", ".github/workflows/bot.yml"]
+    branches: [main]
   schedule:
     - cron: "0 */5 * * *"   # restart before the 6h job limit
 concurrency:
