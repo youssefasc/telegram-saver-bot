@@ -1,3 +1,4 @@
-telethon==1.36.0
+telethon==1.46.0
 cryptg
 cryptography
+segno

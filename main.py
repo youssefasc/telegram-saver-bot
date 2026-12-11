@@ -4,6 +4,7 @@ from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 from telethon.errors import (ChatForwardsRestrictedError, FloodWaitError,
                              SessionPasswordNeededError)
+import segno
 
 logging.basicConfig(level=logging.INFO)
 API_ID = int(os.environ["API_ID"])
@@ -187,7 +188,8 @@ async def _handler(event):
             "ابعت رابط رسالة، أو كذا رابط (كل واحد في سطر)\n"
             "مثال: t.me/channel/123\n\n"
             "⚙️ الأوامر:\n"
-            "/login — تسجيل دخول حسابك\n"
+            "/qr — تسجيل دخول من غير كود (الأسهل)\n"
+            "/login — تسجيل دخول برقمك وكود\n"
             "/logout — تسجيل خروج")
 
     if text.startswith("/logout"):
@@ -196,7 +198,16 @@ async def _handler(event):
         if user: await user.log_out()
         return await event.reply("اتعمل خروج ✅")
 
+    if text.startswith("/qr"):
+        old = login.pop("qr_task", None)
+        if old: old.cancel()
+        login.clear()
+        login["qr_task"] = asyncio.create_task(qr_flow(event))
+        return
+
     if text.startswith("/login"):
+        old = login.pop("qr_task", None)
+        if old: old.cancel()
         c = TelegramClient(StringSession(), API_ID, API_HASH)
         await c.connect()
         login.clear(); login.update(client=c, step="phone")
@@ -206,9 +217,10 @@ async def _handler(event):
         login["phone"] = text.replace(" ", "")
         r = await login["client"].send_code_request(login["phone"])
         login.update(hash=r.phone_code_hash, step="code")
+        kind = type(r.type).__name__
         return await event.reply(
-            f"📨 طريقة إرسال الكود: {type(r.type).__name__}\n"
-            "دوّر في البحث على شات اسمه Telegram (رقم 42777)\n"
+            f"📨 الكود هيوصلك: {CODE_PLACES.get(kind, kind)}\n"
+            "لو ماوصلش خلال دقيقتين ابعت /qr بدل كده (من غير كود)\n"
             "ابعت الكود اللي وصلك **بمسافات بين الأرقام** زي: 1 2 3 4 5\n"
             "(لازم المسافات، وإلا تليجرام هيلغي الكود)")
 
@@ -246,9 +258,70 @@ def git_push(msg):
         logging.info("%s -> %s %s", c, r.returncode, r.stderr[-300:])
 
 
+CODE_PLACES = {
+    "SentCodeTypeApp": "في تطبيق تليجرام، في شات اسمه Telegram (رقم 42777)",
+    "SentCodeTypeSms": "رسالة SMS على موبايلك",
+    "SentCodeTypeCall": "مكالمة على موبايلك",
+    "SentCodeTypeFlashCall": "مكالمة سريعة على موبايلك",
+    "SentCodeTypeMissedCall": "مكالمة فايتة، الكود آخر أرقام الرقم اللي رن",
+    "SentCodeTypeEmailCode": "على الإيميل المربوط بحساب تليجرام",
+    "SentCodeTypeFragmentSms": "على رقم Fragment",
+    "SentCodeTypeSetUpEmailRequired": "تليجرام عايز تربط إيميل الأول، جرّب /qr",
+}
+
+
+async def qr_flow(event):
+    try:
+        await _qr_flow(event)
+    except asyncio.CancelledError:
+        pass
+    except Exception as e:
+        logging.exception(e)
+        login.clear()
+        await event.reply(f"❌ خطأ: {e}\nابعت /qr تاني")
+
+
+async def _qr_flow(event):
+    """Log in by QR: no code needed. Scan from Telegram > Settings > Devices > Link Desktop Device,
+    or open the link on a phone that's logged in."""
+    c = TelegramClient(StringSession(), API_ID, API_HASH)
+    await c.connect()
+    qr = await c.qr_login()
+    msg = None
+    for _ in range(10):  # each QR lives ~30s; try for ~5 minutes
+        path = os.path.join(DATA_DIR, "qr.png")
+        segno.make(qr.url, error="m").save(path, scale=10, border=4)
+        cap = ("📲 تسجيل دخول من غير كود:\n"
+               "1. افتح الصورة دي على شاشة تانية (كمبيوتر أو موبايل تاني)\n"
+               "2. من تليجرام على موبايلك: الإعدادات ← الأجهزة (Devices) ← "
+               "ربط جهاز (Link Desktop Device)\n"
+               "3. صوّر الكود\n\n"
+               "⏳ الكود بيتغير كل 30 ثانية لوحده")
+        if msg:
+            await msg.delete()
+        msg = await bot.send_file(OWNER_ID, path, caption=cap)
+        os.remove(path)
+        try:
+            await qr.wait(timeout=30)
+            break
+        except asyncio.TimeoutError:
+            await qr.recreate()
+        except SessionPasswordNeededError:
+            login.clear(); login.update(client=c, step="2fa")
+            if msg: await msg.delete()
+            return await event.reply("حسابك عليه باسورد (التحقق بخطوتين) — ابعته")
+    else:
+        if msg: await msg.delete()
+        await c.disconnect()
+        return await event.reply("⌛ الوقت خلص — ابعت /qr تاني")
+    if msg: await msg.delete()
+    login.update(client=c)
+    await finish_login(event)
+
+
 async def finish_login(event):
     global user
-    c = login.pop("client"); login.clear()
+    c = login.pop("client"); login.pop("qr_task", None); login.clear()
     open(SESSION_FILE, "wb").write(FERNET.encrypt(c.session.save().encode()))
     git_push("save session")
     user = c
